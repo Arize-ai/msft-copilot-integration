@@ -33,12 +33,6 @@ LLM_PROVIDER = "llm.provider"
 
 MIME_TEXT_PLAIN = "text/plain"
 
-# GenAI passthrough source keys
-_GENAI_OPERATION_NAME = "gen_ai.operation.name"
-_GENAI_REQUEST_MODEL = "gen_ai.request.model"
-_GENAI_USAGE_INPUT_TOKENS = "gen_ai.usage.input_tokens"
-_GENAI_USAGE_OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
-
 # Arize enforces a 128-char limit on session.id.
 _MAX_SESSION_ID_LEN = 128
 
@@ -60,19 +54,8 @@ class OpenInferenceMapper:
     def map_attributes(
         self,
         node: SpanNode,
-        genai_attrs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Return OpenInference attributes for *node*.
-
-        Parameters
-        ----------
-        node:
-            The reconstructed span to map.
-        genai_attrs:
-            Optional dictionary of ``gen_ai.*`` attributes extracted from the
-            raw telemetry.  When provided, recognised keys are mapped to their
-            OpenInference equivalents and take precedence over values derived
-            from the SpanNode.
         """
         attrs: dict[str, Any] = {}
 
@@ -179,28 +162,7 @@ class OpenInferenceMapper:
                 attrs[INPUT_VALUE] = node.llm_input
                 attrs[INPUT_MIME_TYPE] = MIME_TEXT_PLAIN
 
-        # -- GenAI passthrough --
-        if genai_attrs:
-            self._apply_genai_passthrough(attrs, genai_attrs)
-
         return attrs
 
-    # ------------------------------------------------------------------
-    # Private helpers
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _apply_genai_passthrough(
-        attrs: dict[str, Any],
-        genai_attrs: dict[str, Any],
-    ) -> None:
-        """Overlay recognised ``gen_ai.*`` attributes onto *attrs*."""
-        mapping: dict[str, str] = {
-            _GENAI_OPERATION_NAME: OPENINFERENCE_SPAN_KIND,
-            _GENAI_REQUEST_MODEL: LLM_MODEL_NAME,
-            _GENAI_USAGE_INPUT_TOKENS: LLM_TOKEN_COUNT_PROMPT,
-            _GENAI_USAGE_OUTPUT_TOKENS: LLM_TOKEN_COUNT_COMPLETION,
-        }
-        for src_key, dest_key in mapping.items():
-            if src_key in genai_attrs:
-                attrs[dest_key] = genai_attrs[src_key]
+    def span_name(self, node: SpanNode) -> str:
+        return node.name

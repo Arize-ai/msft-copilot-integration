@@ -74,6 +74,9 @@ def build_custom_events_query(
         "    operation_Id,\n"
         "    operation_ParentId,\n"
         "    session_Id,\n"
+        "    cloud_RoleName,\n"
+        "    cloud_RoleInstance,\n"
+        "    application_Version,\n"
         "    customDimensions\n"
         "| order by timestamp asc"
     )

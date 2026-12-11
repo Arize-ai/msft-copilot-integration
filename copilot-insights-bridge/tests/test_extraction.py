@@ -194,6 +194,45 @@ class TestAppInsightsEvent:
         assert len(design_false) > 0
 
 
+class TestIngestionWindowQuery:
+    START = datetime(2025, 1, 15, 10, 0, 0, tzinfo=timezone.utc)
+    END = datetime(2025, 1, 15, 10, 1, 0, tzinfo=timezone.utc)
+
+    def test_bounds_ingestion_time_not_timestamp(self) -> None:
+        q = build_custom_events_query(self.START, self.END, False, window_by="ingestion")
+        assert f"ingested_at >= datetime({self.START.isoformat()})" in q
+        assert f"ingested_at < datetime({self.END.isoformat()})" in q
+        assert "ingestion_time()" in q
+        assert "timestamp < datetime" not in q
+
+    def test_event_time_floor_bounds_the_scan(self) -> None:
+        from datetime import timedelta
+        q = build_custom_events_query(
+            self.START, self.END, False, window_by="ingestion",
+            event_time_margin=timedelta(minutes=30),
+        )
+        floor = (self.START - timedelta(minutes=30)).isoformat()
+        assert f"timestamp >= datetime({floor})" in q
+
+    def test_projects_ingested_at_only_in_ingestion_mode(self) -> None:
+        assert "    ingested_at,\n" in build_custom_events_query(
+            self.START, self.END, False, window_by="ingestion")
+        assert "ingested_at" not in build_custom_events_query(self.START, self.END, False)
+
+    def test_unknown_mode_rejected(self) -> None:
+        import pytest
+        with pytest.raises(ValueError):
+            build_custom_events_query(self.START, self.END, False, window_by="bogus")
+
+    def test_row_parses_ingested_at(self) -> None:
+        from src.extraction.models import AppInsightsEvent
+        ev = AppInsightsEvent.from_query_row({
+            "timestamp": "2025-01-15T10:00:00Z", "ingested_at": "2025-01-15T10:00:40Z",
+            "name": "BotMessageReceived", "customDimensions": {"conversationId": "c"},
+        })
+        assert (ev.ingested_at - ev.timestamp).total_seconds() == 40
+
+
 class TestBuildQuery:
     def test_basic_query(self) -> None:
         start = datetime(2025, 1, 15, 0, 0, 0, tzinfo=timezone.utc)

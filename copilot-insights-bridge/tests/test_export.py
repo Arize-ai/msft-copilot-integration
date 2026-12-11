@@ -213,5 +213,19 @@ class TestSpanBuilder:
         provider.force_flush()
 
         span = exporter.get_finished_spans()[0]
-        assert span.events[0].attributes["exception.type"] == "AgentTransferFailed"
+        # exception.type is a class-like constant; the error text lives in the message.
+        assert span.events[0].attributes["exception.type"] == "CopilotStudioError"
         assert span.events[0].attributes["exception.message"] == "AgentTransferFailed"
+
+
+    def test_name_map_overrides_span_names(self) -> None:
+        provider, exporter = _make_provider_and_exporter()
+        builder = SpanBuilder(provider.get_tracer("test"))
+        builder.export_trace_tree(
+            _make_tree(),
+            attributes_map=_identity_mapper,
+            name_map=lambda n: f"renamed {n.span_kind.value}",
+        )
+        provider.force_flush()
+        names = {s.name for s in exporter.get_finished_spans()}
+        assert names == {"renamed AGENT", "renamed CHAIN", "renamed LLM", "renamed TOOL"}
