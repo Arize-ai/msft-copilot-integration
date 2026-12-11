@@ -234,19 +234,26 @@ def export_trees(trees: list, shift_to_now: bool) -> None:
         space_id=settings.arize_space_id,
         api_key=settings.arize_api_key,
         project_name=settings.arize_project_name,
+        max_queue_size=8192,
     )
     tracer = provider.get_tracer("copilot-bridge")
     span_builder = SpanBuilder(tracer)
     mapper = OpenInferenceMapper()
 
     # Export each tree
+    # The batch processor drops spans silently when its queue is full, so flush
+    # periodically instead of only at the end.
     exported = 0
+    pending = 0
     for root in trees:
         try:
-            span_builder.export_trace_tree(root, attributes_map=mapper.map_attributes)
+            pending += span_builder.export_trace_tree(root, attributes_map=mapper.map_attributes)
             exported += 1
         except Exception:
             logger.exception("Failed to export tree: %s", root.name)
+        if pending >= 2000:
+            provider.force_flush()
+            pending = 0
 
     # Flush and shutdown
     logger.info("Flushing spans to Arize...")

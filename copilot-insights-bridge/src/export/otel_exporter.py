@@ -12,6 +12,7 @@ def create_tracer_provider(
     space_id: str,
     api_key: str,
     project_name: str,
+    max_queue_size: int = 8192,
 ) -> TracerProvider:
     """Create a TracerProvider configured to export spans to Arize AX via OTLP/gRPC.
 
@@ -19,6 +20,8 @@ def create_tracer_provider(
         space_id: Arize workspace identifier sent as OTLP metadata.
         api_key: Arize API key sent as OTLP metadata.
         project_name: Logical project name; used as ``model_id`` resource attribute.
+        max_queue_size: BatchSpanProcessor queue size (the SDK default is 2048).  A full
+            queue silently discards spans, so callers must also flush periodically.
 
     Returns:
         A fully-configured ``TracerProvider`` ready for span creation.
@@ -40,7 +43,7 @@ def create_tracer_provider(
     )
 
     provider = TracerProvider(resource=resource)
-    provider.add_span_processor(BatchSpanProcessor(exporter))
+    provider.add_span_processor(BatchSpanProcessor(exporter, max_queue_size=max_queue_size))
     return provider
 
 
