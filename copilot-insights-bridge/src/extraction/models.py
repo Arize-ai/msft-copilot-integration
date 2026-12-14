@@ -25,6 +25,8 @@ class AppInsightsEvent(BaseModel):
     """
 
     timestamp: datetime
+    # App Insights ingestion_time(); only set when the query asked for it.
+    ingested_at: Optional[datetime] = None
     name: str
     operation_id: str = Field(default="")
     operation_parent_id: str = Field(default="")
@@ -95,6 +97,9 @@ class AppInsightsEvent(BaseModel):
 
         return cls(
             timestamp=_require_datetime(timestamp_value),
+            ingested_at=(
+                _require_datetime(row["ingested_at"]) if row.get("ingested_at") else None
+            ),
             name=str(row.get("name", "")),
             operation_id=str(row.get("operation_Id", "") or ""),
             operation_parent_id=str(row.get("operation_ParentId", "") or ""),

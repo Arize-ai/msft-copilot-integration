@@ -12,6 +12,7 @@ from src.extraction.client import AppInsightsClient
 from src.extraction.models import AppInsightsEvent
 from src.health import HealthState, start_health_server
 from src.logging_config import configure_logging
+from src.reconstruction.span_models import SpanNode
 from src.reconstruction.tree_builder import TraceTreeBuilder
 from src.transformation.mapper import OpenInferenceMapper
 from src.export.otel_exporter import create_tracer_provider, shutdown_tracer_provider
@@ -19,9 +20,6 @@ from src.export.span_builder import SpanBuilder
 from src.state.cursor import Cursor
 
 logger = logging.getLogger(__name__)
-
-# Safety buffer to account for App Insights ingestion lag.
-_INGESTION_LAG = timedelta(minutes=2)
 
 
 def _event_dedup_key(event: AppInsightsEvent) -> tuple[str, str, str]:
@@ -41,6 +39,7 @@ class BridgePipeline:
             space_id=settings.arize_space_id,
             api_key=settings.arize_api_key,
             project_name=settings.arize_project_name,
+            max_queue_size=settings.span_queue_size,
         )
         self._span_builder = SpanBuilder(self._provider.get_tracer("copilot-bridge"))
         self._cursor = Cursor(cursor_path=settings.cursor_path)
@@ -49,6 +48,42 @@ class BridgePipeline:
         self._event_buffer: dict[str, list[AppInsightsEvent]] = {}
         self._buffer_first_seen: dict[str, datetime] = {}
         self._seen_event_keys: set[tuple[str, str, str]] = set()
+
+    def _flush(self) -> bool:
+        """Drain the exporter queue.  Never raises: spans are already queued."""
+        try:
+            flushed = self._provider.force_flush()
+        except Exception:
+            logger.warning("force_flush() failed; spans may be delayed", exc_info=True)
+            return False
+        if not flushed:
+            logger.warning("force_flush() timed out; spans may be delayed")
+        return flushed
+
+    def _export_trees(self, trees: list[SpanNode]) -> int:
+        """Emit every tree, flushing often enough that no span is dropped.
+
+        The OTel BatchSpanProcessor is not back-pressured: once its queue is
+        full it discards spans and only logs a warning, and this loop emits
+        far faster than OTLP export drains.  Flushing every
+        ``flush_every_spans`` spans bounds how many are ever in flight, so a
+        cycle of any size is delivered whole.
+        """
+        exported = 0
+        pending = 0
+        limit = self._settings.flush_every_spans
+        for root in trees:
+            try:
+                pending += self._span_builder.export_trace_tree(
+                    root, attributes_map=self._mapper.map_attributes
+                )
+                exported += 1
+            except Exception:
+                logger.exception("Failed to export tree rooted at %s", root)
+            if pending >= limit:
+                self._flush()
+                pending = 0
+        return exported
 
     def run_once(self) -> int:
         """Execute a single poll cycle. Returns the number of events exported."""
@@ -59,7 +94,7 @@ class BridgePipeline:
         start_time = state.last_processed_timestamp or (
             now - timedelta(hours=self._settings.initial_lookback_hours)
         )
-        end_time = now - _INGESTION_LAG
+        end_time = now - timedelta(seconds=self._settings.effective_ingestion_lag_seconds)
 
         if start_time >= end_time:
             logger.debug("Time window is empty, skipping cycle")
@@ -70,6 +105,10 @@ class BridgePipeline:
             start_time=start_time,
             end_time=end_time,
             exclude_design_mode=self._settings.exclude_design_mode,
+            window_by=self._settings.window_by,
+            event_time_margin=timedelta(
+                minutes=self._settings.event_time_margin_minutes
+            ),
         )
 
         # Dedup against already-buffered events (overlapping query window)
@@ -91,6 +130,15 @@ class BridgePipeline:
         if not self._event_buffer:
             if not events:
                 logger.info("No new events in window %s -> %s", start_time, end_time)
+                # Nothing buffered and nothing returned: the window is fully
+                # covered, so move the cursor.  Otherwise every empty cycle
+                # re-queries the same stretch.
+                state.last_processed_timestamp = end_time
+                state.last_run_at = now
+                try:
+                    self._cursor.save(state)
+                except OSError:
+                    logger.warning("Failed to save cursor", exc_info=True)
             return 0
 
         # Determine mature conversations
@@ -113,12 +161,15 @@ class BridgePipeline:
         # Collect events from mature conversations
         mature_events: list[AppInsightsEvent] = []
         for conv_id in mature_conv_ids:
-            mature_events.extend(self._event_buffer.pop(conv_id))
+            conv_events = self._event_buffer.pop(conv_id)
             self._buffer_first_seen.pop(conv_id, None)
-            # Clean up seen keys for exported conversations so memory doesn't grow unbounded
-            self._seen_event_keys -= {
-                _event_dedup_key(e) for e in mature_events if e.conversation_id == conv_id
-            }
+            # Forget this conversation's keys so memory doesn't grow unbounded.
+            # Scan only its own events: re-filtering the accumulated list once
+            # per conversation made this quadratic.
+            self._seen_event_keys.difference_update(
+                _event_dedup_key(e) for e in conv_events
+            )
+            mature_events.extend(conv_events)
 
         logger.info(
             "Exporting %d events from %d mature conversations (%d conversations still buffered)",
@@ -128,29 +179,17 @@ class BridgePipeline:
         )
         trees = self._tree_builder.build_trees(mature_events)
 
-        exported = 0
-        for root in trees:
-            try:
-                self._span_builder.export_trace_tree(
-                    root, attributes_map=self._mapper.map_attributes
-                )
-                exported += 1
-            except Exception:
-                logger.exception("Failed to export tree rooted at %s", root)
+        exported = self._export_trees(trees)
 
-        # force_flush: swallow errors -- spans are queued in BatchSpanProcessor
+        # Final flush: swallow errors -- spans are queued in BatchSpanProcessor
         # which has its own retry. Don't block cursor advancement.
-        try:
-            flushed = self._provider.force_flush()
-            if not flushed:
-                logger.warning("force_flush() timed out; spans may be delayed")
-        except Exception:
-            logger.warning("force_flush() failed; spans may be delayed", exc_info=True)
+        self._flush()
 
         # Advance cursor: don't move past events still in the buffer
         if self._event_buffer:
+            # The cursor is in the same clock as the query window.
             oldest_buffered = min(
-                e.timestamp
+                (e.ingested_at or e.timestamp)
                 for events_list in self._event_buffer.values()
                 for e in events_list
             )
@@ -193,15 +232,7 @@ class BridgePipeline:
         logger.info("Flushing %d buffered events on shutdown", len(all_events))
         trees = self._tree_builder.build_trees(all_events)
 
-        exported = 0
-        for root in trees:
-            try:
-                self._span_builder.export_trace_tree(
-                    root, attributes_map=self._mapper.map_attributes
-                )
-                exported += 1
-            except Exception:
-                logger.exception("Failed to export tree rooted at %s", root)
+        self._export_trees(trees)
 
         return len(all_events)
 

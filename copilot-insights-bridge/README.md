@@ -168,6 +168,11 @@ All settings use environment variables with the `BRIDGE_` prefix:
 | `BRIDGE_BACKOFF_BASE_SECONDS` | No | `60` | Exponential backoff base (seconds) |
 | `BRIDGE_BACKOFF_MAX_SECONDS` | No | `900` | Backoff cap (15 minutes) |
 | `BRIDGE_BUFFER_GRACE_SECONDS` | No | `0` | Set >0 to buffer events and merge cross-cycle arrivals |
+| `BRIDGE_WINDOW_BY` | No | `ingestion` | `ingestion` bounds the query by App Insights' `ingestion_time()` so late events are not missed; `event` uses the event timestamp and needs a long lag |
+| `BRIDGE_INGESTION_LAG_SECONDS` | No | `30` (`ingestion`) / `300` (`event`) | The query window ends this far in the past |
+| `BRIDGE_EVENT_TIME_MARGIN_MINUTES` | No | `60` | `ingestion` mode: how far an event's timestamp may trail its ingestion time (bounds the table scan) |
+| `BRIDGE_SPAN_QUEUE_SIZE` | No | `8192` | Exporter queue size; the OTel default (2048) silently drops spans on large cycles |
+| `BRIDGE_FLUSH_EVERY_SPANS` | No | `2000` | Flush the exporter after this many spans while exporting a cycle (must be below the queue size) |
 | `BRIDGE_HEALTH_CHECK_ENABLED` | No | `true` | Enable `/health` and `/ready` endpoints |
 | `BRIDGE_HEALTH_CHECK_PORT` | No | `8080` | Health check HTTP port |
 

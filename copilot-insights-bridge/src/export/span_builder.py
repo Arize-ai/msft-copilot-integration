@@ -41,8 +41,10 @@ class SpanBuilder:
         self,
         root: SpanNode,
         attributes_map: Callable[[SpanNode], dict[str, Any]],
-    ) -> None:
+    ) -> int:
         """Walk *root* depth-first and emit an OTel span for every node.
+
+        Returns the number of spans emitted.
 
         Args:
             root: Root of the span tree to export.
@@ -51,7 +53,9 @@ class SpanBuilder:
         """
         # Create root span without a parent context so it becomes a true root.
         # The SDK assigns a random trace_id; children inherit it via parent linkage.
-        self._build_span(root, trace_id=None, parent_span_id=0, attributes_map=attributes_map)
+        return self._build_span(
+            root, trace_id=None, parent_span_id=0, attributes_map=attributes_map
+        )
 
     def _build_span(
         self,
@@ -59,7 +63,7 @@ class SpanBuilder:
         trace_id: int | None,
         parent_span_id: int,
         attributes_map: Callable[[SpanNode], dict[str, Any]],
-    ) -> None:
+    ) -> int:
         if parent_span_id and trace_id:
             # Child span: link to parent via context so it shares the trace_id.
             parent_ctx = self._make_parent_context(trace_id, parent_span_id)
@@ -90,10 +94,12 @@ class SpanBuilder:
         actual_trace_id = span_ctx.trace_id
 
         # Recurse into children with the current span as parent.
+        count = 1
         for child in node.children:
-            self._build_span(
+            count += self._build_span(
                 child, actual_trace_id, parent_span_id=actual_span_id, attributes_map=attributes_map
             )
+        return count
 
     @staticmethod
     def _make_parent_context(trace_id: int, span_id: int) -> trace_api.Context:

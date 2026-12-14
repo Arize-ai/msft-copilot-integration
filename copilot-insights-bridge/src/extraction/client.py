@@ -40,6 +40,8 @@ class AppInsightsClient:
         start_time: datetime,
         end_time: datetime,
         exclude_design_mode: bool = True,
+        window_by: str = "event",
+        event_time_margin: timedelta = timedelta(hours=1),
     ) -> list[AppInsightsEvent]:
         """Execute a KQL query and return parsed :class:`AppInsightsEvent` objects.
 
@@ -51,15 +53,27 @@ class AppInsightsClient:
             Exclusive upper bound.
         exclude_design_mode:
             Filter out design-mode (test canvas) traffic.
+        window_by:
+            ``"event"`` (event timestamp) or ``"ingestion"`` (``ingestion_time()``).
+        event_time_margin:
+            With ``"ingestion"``, how far an event timestamp may trail ingestion.
 
         Returns
         -------
         list[AppInsightsEvent]
             Events ordered by timestamp ascending.
         """
-        query = build_custom_events_query(start_time, end_time, exclude_design_mode)
+        query = build_custom_events_query(
+            start_time, end_time, exclude_design_mode, window_by, event_time_margin
+        )
 
-        timespan = (start_time, end_time)
+        # The API's timespan filters on the event timestamp, so for an ingestion
+        # window it must reach back far enough to include late events.
+        timespan = (
+            (start_time - event_time_margin, end_time)
+            if window_by == "ingestion"
+            else (start_time, end_time)
+        )
         response = self._client.query_resource(
             resource_id=self._resource_id,
             query=query,
