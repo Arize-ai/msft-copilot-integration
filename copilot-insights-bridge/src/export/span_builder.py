@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -11,6 +10,7 @@ from opentelemetry import trace as trace_api
 from opentelemetry.trace import (
     NonRecordingSpan,
     SpanContext,
+    SpanKind,
     StatusCode,
     TraceFlags,
     Tracer,
@@ -34,24 +34,37 @@ class SpanBuilder:
     live instrumentation.
     """
 
-    def __init__(self, tracer: Tracer) -> None:
+    def __init__(self, tracer: Tracer, root_kind: SpanKind = SpanKind.INTERNAL) -> None:
         self._tracer = tracer
+        # Dynatrace builds services and "requests" (what the Distributed Traces
+        # app lists) from SERVER and CONSUMER spans.  A trace made only of
+        # INTERNAL spans is stored but never shows up there.
+        self._root_kind = root_kind
 
     def export_trace_tree(
         self,
         root: SpanNode,
         attributes_map: Callable[[SpanNode], dict[str, Any]],
-    ) -> None:
+        name_map: Callable[[SpanNode], str] | None = None,
+    ) -> int:
         """Walk *root* depth-first and emit an OTel span for every node.
 
         Args:
             root: Root of the span tree to export.
             attributes_map: Callable that converts a ``SpanNode`` into a flat
                 dict of span attributes.
+            name_map: Optional callable giving the span name for a node
+                (defaults to ``node.name``).
+
+        Returns:
+            The number of spans emitted, so callers can flush before the
+            exporter's queue fills.
         """
         # Create root span without a parent context so it becomes a true root.
         # The SDK assigns a random trace_id; children inherit it via parent linkage.
-        self._build_span(root, trace_id=None, parent_span_id=0, attributes_map=attributes_map)
+        return self._build_span(
+            root, trace_id=None, parent_span_id=0, attributes_map=attributes_map, name_map=name_map
+        )
 
     def _build_span(
         self,
@@ -59,26 +72,33 @@ class SpanBuilder:
         trace_id: int | None,
         parent_span_id: int,
         attributes_map: Callable[[SpanNode], dict[str, Any]],
-    ) -> None:
+        name_map: Callable[[SpanNode], str] | None = None,
+    ) -> int:
         if parent_span_id and trace_id:
             # Child span: link to parent via context so it shares the trace_id.
             parent_ctx = self._make_parent_context(trace_id, parent_span_id)
+            kind = SpanKind.INTERNAL
         else:
             # Root span: no parent context → SDK creates a true root span.
             parent_ctx = None
+            kind = self._root_kind
 
         mapped_attrs = attributes_map(node)
 
         span = self._tracer.start_span(
-            name=node.name,
+            name=name_map(node) if name_map else node.name,
             context=parent_ctx,
+            kind=kind,
             attributes=mapped_attrs,
             start_time=_dt_to_ns(node.start_time),
         )
 
         # Record errors as exception events and set status.
         for error in node.errors:
-            span.add_event("exception", {"exception.type": error, "exception.message": error})
+            span.add_event(
+                "exception",
+                {"exception.type": "CopilotStudioError", "exception.message": error},
+            )
         if node.errors:
             span.set_status(StatusCode.ERROR, node.errors[0])
 
@@ -90,10 +110,16 @@ class SpanBuilder:
         actual_trace_id = span_ctx.trace_id
 
         # Recurse into children with the current span as parent.
+        emitted = 1
         for child in node.children:
-            self._build_span(
-                child, actual_trace_id, parent_span_id=actual_span_id, attributes_map=attributes_map
+            emitted += self._build_span(
+                child,
+                actual_trace_id,
+                parent_span_id=actual_span_id,
+                attributes_map=attributes_map,
+                name_map=name_map,
             )
+        return emitted
 
     @staticmethod
     def _make_parent_context(trace_id: int, span_id: int) -> trace_api.Context:

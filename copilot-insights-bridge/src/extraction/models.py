@@ -25,6 +25,8 @@ class AppInsightsEvent(BaseModel):
     """
 
     timestamp: datetime
+    # App Insights ingestion_time(); only set when the query asked for it.
+    ingested_at: datetime | None = None
     name: str
     operation_id: str = Field(default="")
     operation_parent_id: str = Field(default="")
@@ -57,6 +59,13 @@ class AppInsightsEvent(BaseModel):
     agent_outputs: Optional[str] = None
     speak: Optional[str] = None
     locale: Optional[str] = None
+
+    # Top-level App Insights columns that identify the agent (not in customDimensions).
+    # Observed on a real resource: cloud_RoleInstance carries the agent display name
+    # on every event; application_Version looks like the published agent version.
+    cloud_role_name: Optional[str] = None
+    cloud_role_instance: Optional[str] = None
+    application_version: Optional[str] = None
 
     @classmethod
     def from_query_row(cls, row: dict[str, object]) -> AppInsightsEvent:
@@ -95,6 +104,9 @@ class AppInsightsEvent(BaseModel):
 
         return cls(
             timestamp=_require_datetime(timestamp_value),
+            ingested_at=(
+                _require_datetime(row["ingested_at"]) if row.get("ingested_at") else None
+            ),
             name=str(row.get("name", "")),
             operation_id=str(row.get("operation_Id", "") or ""),
             operation_parent_id=str(row.get("operation_ParentId", "") or ""),
@@ -130,6 +142,9 @@ class AppInsightsEvent(BaseModel):
             agent_outputs=_opt_str(_get_dim(dims, "agentOutputs", "AgentOutputs")),
             speak=_opt_str(_get_dim(dims, "speak")),
             locale=_opt_str(_get_dim(dims, "locale")),
+            cloud_role_name=_opt_str(row.get("cloud_RoleName") or None),
+            cloud_role_instance=_opt_str(row.get("cloud_RoleInstance") or None),
+            application_version=_opt_str(row.get("application_Version") or None),
         )
 
 

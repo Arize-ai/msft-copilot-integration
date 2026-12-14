@@ -82,6 +82,32 @@ def _is_system_topic(topic_name: str) -> bool:
     return _short_topic_name(topic_name).lower() in _SYSTEM_TOPIC_NAMES
 
 
+def _resolve_agent(
+    events: list[AppInsightsEvent],
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """Return ``(name, id, version, recipient_name)`` for the conversation's agent.
+
+    Name priority: ``cloud_RoleInstance`` (display name, present on every event
+    on the observed resource), then ``recipientName`` from a BotMessageReceived
+    (the schema name on the test canvas, the display name on Direct Line).
+    ``recipientName`` is always kept as ``recipient_name``.  The agent id is the
+    bot GUID: the last path segment of ``recipientId``
+    (``Default-<env>/<bot-guid>`` -> ``<bot-guid>``) without any ``@<suffix>``
+    (Direct Line appends an opaque token to the GUID).
+    """
+    display = next((e.cloud_role_instance for e in events if e.cloud_role_instance), None)
+    version = next((e.application_version for e in events if e.application_version), None)
+    schema_name = None
+    agent_id = None
+    for e in events:
+        if e.name == "BotMessageReceived":
+            if schema_name is None and e.recipient_name:
+                schema_name = e.recipient_name
+            if agent_id is None and e.recipient_id:
+                agent_id = e.recipient_id.rsplit("/", 1)[-1].split("@", 1)[0]
+    return display or schema_name, agent_id, version, schema_name
+
+
 @dataclass
 class _TopicWindow:
     """Tracks a TopicStart/TopicEnd pair and its contained events."""
@@ -235,6 +261,8 @@ class TraceTreeBuilder:
             e.design_mode and e.design_mode.lower() == "true" for e in events
         )
 
+        agent_name, agent_id, agent_version, agent_recipient_name = _resolve_agent(events)
+
         root = SpanNode(
             name=_AGENT_SPAN_NAME,
             span_kind=SpanKind.AGENT,
@@ -246,6 +274,10 @@ class TraceTreeBuilder:
             channel_id=first.channel_id,
             locale=locale,
             design_mode=design_mode,
+            agent_name=agent_name,
+            agent_id=agent_id,
+            agent_version=agent_version,
+            agent_recipient_name=agent_recipient_name,
         )
 
         # Identify topic windows and assign events into them
@@ -450,6 +482,8 @@ class TraceTreeBuilder:
                     topic_name=window.topic_name,
                     topic_id=window.topic_id,
                     tool_name=tool_name,
+                    action_event=event.name,
+                    action_kind=event.kind,
                     action_id=event.action_id,
                     raw_events=[event],
                 )
@@ -568,6 +602,8 @@ class TraceTreeBuilder:
                     topic_name=window.topic_name,
                     topic_id=window.topic_id,
                     tool_name=tool_name,
+                    action_event=event.name,
+                    action_kind=event.kind,
                     raw_events=[event],
                 )
                 if event.text:
@@ -659,6 +695,13 @@ class TraceTreeBuilder:
                 node.user_id = root.user_id
             if not node.session_id:
                 node.session_id = root.session_id
+            # Sub-agent invocations (AgentStarted/AgentCompleted) have no name of
+            # their own; inheriting the parent's would hide the delegation.
+            if node.agent_type is None:
+                node.agent_name = root.agent_name
+                node.agent_id = root.agent_id
+                node.agent_version = root.agent_version
+                node.agent_recipient_name = root.agent_recipient_name
             for child in node.children:
                 _fill(child)
 

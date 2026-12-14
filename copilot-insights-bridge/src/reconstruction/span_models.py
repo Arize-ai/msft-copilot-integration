@@ -39,6 +39,11 @@ class SpanNode:
     topic_name: Optional[str] = None
     topic_id: Optional[str] = None
     tool_name: Optional[str] = None
+    # Provenance of TOOL nodes: the App Insights event name and its Kind.  Needed
+    # because TopicAction nodes (Question, SendActivity, ConditionGroup...) are
+    # flow control, not tool calls.
+    action_event: Optional[str] = None
+    action_kind: Optional[str] = None
     llm_input: Optional[str] = None
     llm_output: Optional[str] = None
     agent_type: Optional[str] = None
@@ -48,4 +53,9 @@ class SpanNode:
     is_system_topic: bool = False
     design_mode: bool = False
     summary: Optional[str] = None
+    # Agent identity, resolved once per conversation and stamped on its spans.
+    agent_name: Optional[str] = None
+    agent_id: Optional[str] = None
+    agent_version: Optional[str] = None
+    agent_recipient_name: Optional[str] = None
     raw_events: list[Any] = field(default_factory=list)

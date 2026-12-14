@@ -155,8 +155,8 @@ All settings use environment variables with the `BRIDGE_` prefix:
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `BRIDGE_ARIZE_SPACE_ID` | Yes | — | Arize AX workspace identifier |
-| `BRIDGE_ARIZE_API_KEY` | Yes | — | Arize AX API key |
+| `BRIDGE_ARIZE_SPACE_ID` | If Arize is a target | — | Arize AX workspace identifier |
+| `BRIDGE_ARIZE_API_KEY` | If Arize is a target | — | Arize AX API key |
 | `BRIDGE_ARIZE_PROJECT_NAME` | No | `copilot-studio` | Project name in Arize AX |
 | `BRIDGE_APPINSIGHTS_RESOURCE_ID` | Yes (bridge only) | — | Azure resource ID for Application Insights |
 | `BRIDGE_POLL_INTERVAL_MINUTES` | No | `5` | Polling interval in minutes |
@@ -168,6 +168,11 @@ All settings use environment variables with the `BRIDGE_` prefix:
 | `BRIDGE_BACKOFF_BASE_SECONDS` | No | `60` | Exponential backoff base (seconds) |
 | `BRIDGE_BACKOFF_MAX_SECONDS` | No | `900` | Backoff cap (15 minutes) |
 | `BRIDGE_BUFFER_GRACE_SECONDS` | No | `0` | Set >0 to buffer events and merge cross-cycle arrivals |
+| `BRIDGE_WINDOW_BY` | No | `ingestion` | `ingestion` bounds the query by App Insights' `ingestion_time()` so late events are not missed; `event` uses the event timestamp and needs a long lag |
+| `BRIDGE_INGESTION_LAG_SECONDS` | No | `30` (`ingestion`) / `300` (`event`) | The query window ends this far in the past |
+| `BRIDGE_EVENT_TIME_MARGIN_MINUTES` | No | `60` | `ingestion` mode: how far an event's timestamp may trail its ingestion time (bounds the table scan) |
+| `BRIDGE_SPAN_QUEUE_SIZE` | No | `8192` | Exporter queue size; the OTel default (2048) silently drops spans on large cycles |
+| `BRIDGE_FLUSH_EVERY_SPANS` | No | `2000` | Flush the exporter after this many spans while exporting a cycle (must be below the queue size) |
 | `BRIDGE_HEALTH_CHECK_ENABLED` | No | `true` | Enable `/health` and `/ready` endpoints |
 | `BRIDGE_HEALTH_CHECK_PORT` | No | `8080` | Health check HTTP port |
 
@@ -183,6 +188,23 @@ The bridge exposes two HTTP endpoints (enabled by default on port 8080):
 - **Cursor-based resume**: On restart, the bridge picks up from its last high-water mark — no duplicate processing
 - **Exponential backoff**: On Azure connection drops, retries with exponential backoff (base 60s, cap 900s)
 - **Event buffering**: Set `BRIDGE_BUFFER_GRACE_SECONDS` > 0 to hold events in memory and merge late-arriving events from the same conversation turn into a single trace
+
+## Other export targets (Dynatrace, generic OTLP)
+
+The same pipeline can export to more than one backend. Targets are **inferred from the credentials you set**; `BRIDGE_EXPORT_TARGETS=dynatrace,arize,otlp` overrides that. With only the Arize variables set, behaviour is unchanged.
+
+| Target | Set | Transport | Attributes |
+|---|---|---|---|
+| Arize AX | `BRIDGE_ARIZE_SPACE_ID`, `BRIDGE_ARIZE_API_KEY` | OTLP/gRPC (`BRIDGE_ARIZE_PROTOCOL=http` is available but unverified) | OpenInference |
+| Dynatrace | `BRIDGE_DT_ENDPOINT`, `BRIDGE_DT_API_TOKEN` | OTLP/HTTP, binary protobuf | OpenTelemetry `gen_ai.*` |
+| Generic OTLP | `BRIDGE_OTLP_ENDPOINT` (+ `BRIDGE_OTLP_HEADERS`) | OTLP/HTTP | `gen_ai.*` |
+
+- `BRIDGE_SEMCONV` (`genai`, `openinference` or `both`) picks the attribute convention. The default follows the targets: Arize only gives `openinference`; Dynatrace or OTLP only gives `genai`; Arize plus another target gives `both`.
+- The agent's display name, ID and version come from Application Insights (`cloud_RoleInstance`, `cloud_RoleName`, `application_Version`) and are attached to the spans.
+- `BRIDGE_ROOT_SPAN_KIND` (default `server`) marks each turn's root span as an entry point, which Dynatrace needs to build services and show traces in Distributed Tracing. Use `internal` to turn it off.
+- `BRIDGE_SERVICE_NAME_MODE` (`agent` or `fixed`): `agent` creates one service per Copilot Studio agent, named after it; `fixed` uses `BRIDGE_SERVICE_NAME`. `service.name` is a Resource attribute, so each agent gets its own exporter; `BRIDGE_MAX_AGENT_SERVICES` (default 20) caps them.
+- Dynatrace accepts spans but **silently discards those older than roughly 30 to 60 minutes**. With Dynatrace as a target the query window is clamped to 25 minutes (`BRIDGE_MAX_SPAN_AGE_MINUTES`).
+- `python -m src.main --once` runs a single cycle and exits, for scheduled jobs. `scripts/import_file.py` (also reachable as `import_to_arize.py`) exports a file to any configured target.
 
 ## How It Works
 

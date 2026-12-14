@@ -72,6 +72,18 @@ python -m src.main
 
 See [copilot-insights-bridge/README.md](copilot-insights-bridge/README.md) for full documentation of both approaches.
 
+## Other Export Targets
+
+The same pipeline can also export to Dynatrace or any OTLP/HTTP endpoint, using OpenTelemetry `gen_ai.*` attributes. Targets are chosen by which credentials are set (or `BRIDGE_EXPORT_TARGETS`); with only the Arize variables set, nothing changes. For example, Dynatrace only:
+
+```bash
+export BRIDGE_DT_ENDPOINT=https://<env>.live.dynatrace.com
+export BRIDGE_DT_API_TOKEN=...
+python -m src.main
+```
+
+See [Other export targets](copilot-insights-bridge/README.md#other-export-targets-dynatrace-generic-otlp) for all settings.
+
 ## Testing
 
 ```bash

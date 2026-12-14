@@ -32,3 +32,6 @@ def configure_logging(fmt: str = "text", level: int = logging.INFO) -> None:
         )
 
     root.addHandler(handler)
+
+    # The Azure SDK logs every HTTP request and response header at INFO.
+    logging.getLogger("azure").setLevel(logging.WARNING)

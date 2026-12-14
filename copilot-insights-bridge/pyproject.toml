@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "copilot-insights-bridge"
 version = "0.1.0"
-description = "Bridge service: Azure Application Insights (Copilot Studio) → Arize AX via OTLP"
+description = "Bridge service: Azure Application Insights (Copilot Studio) → Dynatrace / Arize AX via OTLP"
 requires-python = ">=3.10"
 dependencies = [
     "azure-monitor-query>=1.4.0",
@@ -13,6 +13,7 @@ dependencies = [
     "opentelemetry-api>=1.27.0",
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-grpc>=1.27.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     "openinference-semantic-conventions>=0.1.12",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.5.0",

@@ -119,19 +119,10 @@ class TestOpenInferenceMapper:
         assert attrs["tool.name"] == "SearchKnowledgeBase"
         assert attrs["input.value"] == "query: billing"
 
-    def test_genai_passthrough(self) -> None:
-        node = _make_node(span_kind=SpanKind.LLM)
-        genai = {
-            "gen_ai.operation.name": "chat",
-            "gen_ai.request.model": "gpt-4o",
-            "gen_ai.usage.input_tokens": 150,
-            "gen_ai.usage.output_tokens": 80,
-        }
-        attrs = self.mapper.map_attributes(node, genai_attrs=genai)
-        assert attrs["openinference.span.kind"] == "chat"
-        assert attrs["llm.model_name"] == "gpt-4o"
-        assert attrs["llm.token_count.prompt"] == 150
-        assert attrs["llm.token_count.completion"] == 80
+    def test_no_gen_ai_keys_leak_into_openinference(self) -> None:
+        for kind in SpanKind:
+            attrs = self.mapper.map_attributes(_make_node(span_kind=kind))
+            assert not [k for k in attrs if k.startswith("gen_ai.")]
 
     def test_subagent_llm_model_name(self) -> None:
         node = _make_node(span_kind=SpanKind.LLM, agent_type="SubAgent")

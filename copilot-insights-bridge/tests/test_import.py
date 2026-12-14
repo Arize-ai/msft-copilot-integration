@@ -1,6 +1,7 @@
 """Tests for the universal file loader and import script."""
 
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -246,7 +247,7 @@ class TestLoadEventsFromFile:
 
 
 # ---------------------------------------------------------------------------
-# import_to_arize CLI tests
+# import_file CLI tests
 # ---------------------------------------------------------------------------
 
 
@@ -256,7 +257,7 @@ class TestImportCli:
         import subprocess
 
         result = subprocess.run(
-            ["python", "scripts/import_to_arize.py", "--help"],
+            [sys.executable, "scripts/import_file.py", "--help"],
             capture_output=True,
             text=True,
             cwd=str(FIXTURES_DIR.parent.parent),
@@ -269,7 +270,7 @@ class TestImportCli:
         import subprocess
 
         result = subprocess.run(
-            ["python", "scripts/import_to_arize.py", "tests/fixtures/single_conversation.json"],
+            [sys.executable, "scripts/import_file.py", "tests/fixtures/single_conversation.json"],
             capture_output=True,
             text=True,
             cwd=str(FIXTURES_DIR.parent.parent),
@@ -283,7 +284,7 @@ class TestImportCli:
         import subprocess
 
         result = subprocess.run(
-            ["python", "scripts/import_to_arize.py", "--stats", "tests/fixtures/single_conversation.json"],
+            [sys.executable, "scripts/import_file.py", "--stats", "tests/fixtures/single_conversation.json"],
             capture_output=True,
             text=True,
             cwd=str(FIXTURES_DIR.parent.parent),
